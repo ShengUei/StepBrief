@@ -61,6 +61,15 @@ class ContextBuilder:
                         "result": result,
                     }
                 )
+        human_feedback = run.human_feedback.get(step_id)
+        if isinstance(human_feedback, Mapping):
+            prior_results.append(
+                {
+                    "stepId": str(human_feedback.get("fromStep", "")),
+                    "kind": "humanFeedback",
+                    "result": human_feedback.get("feedback", {}),
+                }
+            )
         return InteractionRequest(
             schema_version="1.0",
             request_id=run.current_request_id,
@@ -79,6 +88,7 @@ class ContextBuilder:
             skills=skills,
             interaction_policy=step.interaction_policy,
             output_contract=step.output_schema,
+            human_approval=step.human_approval,
         )
 
     def render_prompt(
@@ -177,6 +187,21 @@ class ContextBuilder:
                 "finalPath": str(target.final_path),
             }),
         ]
+        if request.human_approval:
+            closing = (
+                "# Human Approval Required\n\n"
+                "After finalizing the response file, this step requires the user's "
+                "approval before it counts as complete. Present your result to the "
+                "user, then submit their decision with the stepbrief-review-step "
+                "Skill (approve, or reject with feedback). Do not invoke the "
+                "run-next-step Skill for this step."
+            )
+        else:
+            closing = (
+                "# Stop After This Step\n\n"
+                "After finalizing the response file, stop. Do not invoke any workflow "
+                "Trigger Skill. A later step requires a new explicit user request."
+            )
         parts = []
         for title, value in sections:
             parts.append(f"# {title}\n\n{self._json(value)}")
@@ -197,9 +222,7 @@ class ContextBuilder:
                 "the envelope root. The final file must be one JSON object "
                 "matching this envelope:\n\n"
                 f"{self._json(response_template)}",
-                "# Stop After This Step\n\n"
-                "After finalizing the response file, stop. Do not invoke any workflow "
-                "Trigger Skill. A later step requires a new explicit user request.",
+                closing,
             ]
         )
         content = "\n\n".join(parts) + "\n"

@@ -51,7 +51,19 @@ matches your app — `.../claude/…` or `.../codex/…`.
    The Skill reads the durable files, compiles the next brief, and the host AI
    executes it.
 
-3. **Repeat** until the workflow reports it is finished.
+3. **Approve a human-approval step.** When a step is marked `humanApproval: true`,
+   its brief says so, and pointing the next-step Skill at it returns
+   `AWAITING_APPROVAL` instead of advancing. Present the finalized result to the
+   user, then submit their decision with the **review Skill**:
+
+   > Use `skills/trigger-skills/claude/stepbrief-review-step` — approve, or reject
+   > with feedback describing what to change.
+
+   Approve completes the step, writes memory, and advances; reject returns the work
+   to the step's `reviewPolicy.retryStep` predecessor (or re-runs the step) carrying
+   the feedback, bounded by `maxRetries`.
+
+4. **Repeat** until the workflow reports it is finished.
 
 Each step is deliberately its own turn: StepBrief hands over exactly one brief,
 the host AI produces exactly one contract-valid result, and control returns to
@@ -86,6 +98,13 @@ output contracts.
   contract. A bounded `reviewPolicy` can return a failed verification to one
   direct dependency with actionable feedback; only a `pass` releases the steps
   that depend on it.
+- **Human approval (opt-in).** A step marked `humanApproval: true` requires the
+  user's sign-off: its prompt says so, and after finishing it you submit the user's
+  decision with the `stepbrief-review-step` Skill (instead of run-next-step). On
+  **approve** the step completes, memory is written, and the workflow advances; on
+  **reject with feedback** the work returns to the step's `reviewPolicy.retryStep`
+  predecessor carrying the feedback — or re-runs the step itself when no `retryStep`
+  is set — capped at `maxRetries`. Memory is written only after approval.
 - **Outcome-based.** Sub-agent delegation and parallel execution are *requested*
   strategies, not acceptance criteria — a step passes on its output contract
   however the host AI produced it.
@@ -110,7 +129,7 @@ canonical data remain English.
 
 - `schemas/v1/`: portable JSON contracts
 - `workflows/`: portable workflow definitions
-- `skills/trigger-skills/claude/`, `skills/trigger-skills/codex/`: provider-specific start and next-step Skills
+- `skills/trigger-skills/claude/`, `skills/trigger-skills/codex/`: provider-specific start, next-step, and review-step Skills
 - `skills/domain-skills/<workflow>/`: workflow-domain Skills; each sub-agent assignment receives only its declared Skills
 - `skills/authoring-skills/create-stepbrief-workflow/`: scaffolds compliant workflow, native-agent, domain-skill, and test bundles
 - `agents/claude/<workflow>/*.md`, `agents/codex/<workflow>/*.toml`: project-managed native agents

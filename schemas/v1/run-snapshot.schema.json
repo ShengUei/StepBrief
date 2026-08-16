@@ -15,7 +15,8 @@
     "stepAttempts": {},
     "reviewCycles": {},
     "validatedResults": {},
-    "pendingUserInput": {}
+    "pendingUserInput": {},
+    "humanFeedback": {}
   },
   "required": []
 }

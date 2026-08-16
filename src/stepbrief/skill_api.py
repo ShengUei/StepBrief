@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from uuid import uuid4
 
-from stepbrief.application.commands import RunNextStep, StartWorkflow
+from stepbrief.application.commands import RunNextStep, StartWorkflow, SubmitStepReview
 from stepbrief.bootstrap import build_application
 from stepbrief.config import load_environment
 from stepbrief.domain.models.skill_execution import SkillExecutionResult
@@ -30,6 +30,22 @@ def run_next_step(*, provider: str) -> SkillExecutionResult:
     application = build_application(load_environment(), provider)
     return application.run_next_step(
         RunNextStep(operation_id=f"operation-{uuid4().hex}")
+    )
+
+
+def submit_step_review(
+    *,
+    provider: str,
+    decision: str,
+    feedback: Mapping[str, Any] | None = None,
+) -> SkillExecutionResult:
+    application = build_application(load_environment(), provider)
+    return application.submit_step_review(
+        SubmitStepReview(
+            operation_id=f"operation-{uuid4().hex}",
+            decision=decision,
+            feedback=feedback,
+        )
     )
 
 

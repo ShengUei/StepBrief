@@ -18,7 +18,7 @@ description: Create or revise an StepBrief workflow bundle from a user's recurri
 2. Use an `initialize-input` first step when natural-language intent must become structured domain input.
 3. Define reusable domain roles in provider-native Agent files. Keep concrete methods, source rules, field semantics, and task procedures in narrowly scoped Domain Skills.
 4. Give each subagent assignment the minimum Skill set. Reuse one domain Agent for multiple assignments when only the capability differs.
-5. Use a bounded `reviewPolicy` when a verifier must return work to one direct dependency. Require an enum verdict and actionable issues; never create an unbounded loop.
+5. Use a bounded `reviewPolicy` when a verifier must return work to one direct dependency. Require an enum verdict and actionable issues; never create an unbounded loop. For a human sign-off, add `humanApproval: true` to a step and pair it with a `reviewPolicy` whose `retryStep` is the direct-dependency predecessor that receives a rejection's feedback; the user's approve/reject decides completion and Memory is written only after approval.
 6. Keep canonical schemas, JSON keys, enum values, generated structured data, and Memory content in English. Let runtime locale policy control only direct human-facing messages.
 
 ## Create the bundle

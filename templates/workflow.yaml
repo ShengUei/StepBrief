@@ -52,3 +52,12 @@ steps:
     interactionPolicy:
       allowedActions:
     failurePolicy:
+      invalidOutput: reject
+    # Pause this step for the user to approve/reject before it counts as complete.
+    # Approve promotes memory and advances; reject returns work to reviewPolicy.retryStep
+    # (a direct dependency) with the user's feedback, or re-runs this step when retryStep
+    # is omitted. Bounded by maxRetries. Set humanApproval false to auto-accept on contract.
+    humanApproval: false
+    reviewPolicy:
+      retryStep:
+      maxRetries: 5

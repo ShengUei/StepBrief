@@ -48,6 +48,11 @@ class WorkflowLoader:
                 raise ValidationError(
                     f"Step {step.step_id} has unknown dependencies: {sorted(unknown)}"
                 )
+            if step.human_approval and not step.review_policy:
+                raise ValidationError(
+                    f"Step {step.step_id} humanApproval requires a reviewPolicy "
+                    "with retryStep and maxRetries"
+                )
             if step.review_policy:
                 self._validate_review_policy(step)
         visiting: set[str] = set()
@@ -71,19 +76,21 @@ class WorkflowLoader:
     @staticmethod
     def _validate_review_policy(step) -> None:
         policy = step.review_policy
+        # A human-approval step supplies the verdict itself, so only maxRetries is
+        # required; its retryStep is optional (absent = a rejection re-runs this
+        # same step, e.g. a first step with no predecessor). An AI-verdict review
+        # step also declares the fields that carry pass/retry in its output.
         required = (
-            "verdictField",
-            "passValue",
-            "retryValue",
-            "retryStep",
-            "maxRetries",
+            ("maxRetries",)
+            if step.human_approval
+            else ("verdictField", "passValue", "retryValue", "retryStep", "maxRetries")
         )
         if any(key not in policy for key in required):
             raise ValidationError(
                 f"Step {step.step_id} reviewPolicy is incomplete"
             )
-        retry_step = policy["retryStep"]
-        if retry_step not in step.dependencies:
+        retry_step = policy.get("retryStep")
+        if retry_step is not None and retry_step not in step.dependencies:
             raise ValidationError(
                 f"Step {step.step_id} review retryStep must be a direct dependency"
             )
@@ -92,6 +99,8 @@ class WorkflowLoader:
             raise ValidationError(
                 f"Step {step.step_id} review maxRetries must be a positive integer"
             )
+        if step.human_approval:
+            return
         verdict_field = policy["verdictField"]
         required_fields = step.output_schema.get("required", [])
         properties = step.output_schema.get("properties", {})

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from stepbrief.domain.models.skill_execution import SkillExecutionStatus
-from stepbrief.skill_api import run_next_step, start_workflow
+from stepbrief.skill_api import run_next_step, start_workflow, submit_step_review
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -115,6 +115,54 @@ def _finalize_response(
     }
     _write_json(package.paths.partial_response_path, value)
     package.paths.partial_response_path.replace(package.paths.final_response_path)
+
+
+def _build_approval_workspace(root: Path, max_retries: int = 5) -> None:
+    """A develop -> verify workflow where verify pauses for human approval and a
+    rejection routes back to develop (its direct-dependency predecessor)."""
+    _build_workspace(root)
+    workflow_path = root / "workflows" / "demo.json"
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    workflow["steps"] = [
+        {
+            "id": "develop",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": [],
+            "objective": "Develop the change",
+            "instructions": "Produce the work.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["finding"]},
+            "skills": [{"id": "research-guide", "version": "1.0"}],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+        },
+        {
+            "id": "verify",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": ["develop"],
+            "objective": "Verify the change against the requirement",
+            "instructions": "Return the verification result.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["ok"]},
+            "skills": [],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+            "humanApproval": True,
+            "reviewPolicy": {"retryStep": "develop", "maxRetries": max_retries},
+        },
+    ]
+    _write_json(workflow_path, workflow)
+
+
+_GOVERNED_PROPOSAL = [
+    {
+        "scope": "workflow",
+        "scopeId": "demo",
+        "type": "fact",
+        "content": {"note": "verified detail"},
+        "tags": [],
+    }
+]
 
 
 class SkillDrivenWorkflowTests(unittest.TestCase):
@@ -565,6 +613,198 @@ class SkillDrivenWorkflowTests(unittest.TestCase):
                 )
             )
             self.assertEqual(pointer["runId"], first.run_id)
+
+    def test_human_approval_writes_memory_only_after_approve(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_approval_workspace(workspace)
+            longterm = workspace / ".stepbrief" / "memory" / "long-term"
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                _finalize_response(started.prompt_package, {"finding": "built"})
+
+                verify = run_next_step(provider="codex")
+                assert verify.prompt_package is not None
+                self.assertEqual(verify.prompt_package.step_id, "verify")
+                # The prompt tells the AI this step needs approval (use review-step).
+                self.assertIn(
+                    "Human Approval Required", verify.prompt_package.prompt
+                )
+                _finalize_response(
+                    verify.prompt_package, {"ok": True}, _GOVERNED_PROPOSAL
+                )
+                # Go straight to review-step (no run-next-step bounce). Memory is
+                # not written until the user approves.
+                self.assertFalse(
+                    longterm.exists() and any(longterm.rglob("*.json"))
+                )
+
+                approved = submit_step_review(provider="codex", decision="approve")
+
+            self.assertEqual(
+                approved.status, SkillExecutionStatus.WORKFLOW_FINISHED
+            )
+            self.assertTrue(any(longterm.rglob("*.json")))
+
+    def test_human_reject_reopens_previous_step_with_feedback(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_approval_workspace(workspace)
+            longterm = workspace / ".stepbrief" / "memory" / "long-term"
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                _finalize_response(started.prompt_package, {"finding": "v1"})
+
+                verify = run_next_step(provider="codex")
+                assert verify.prompt_package is not None
+                _finalize_response(
+                    verify.prompt_package, {"ok": False}, _GOVERNED_PROPOSAL
+                )
+                rejected = submit_step_review(
+                    provider="codex",
+                    decision="reject",
+                    feedback={"comment": "requirement B is unmet"},
+                )
+
+            self.assertEqual(rejected.status, SkillExecutionStatus.PROMPT_READY)
+            assert rejected.prompt_package is not None
+            self.assertEqual(rejected.prompt_package.step_id, "develop")
+            self.assertEqual(rejected.prompt_package.attempt, 2)
+            self.assertIn("requirement B is unmet", rejected.prompt_package.prompt)
+            self.assertIn("humanFeedback", rejected.prompt_package.prompt)
+            # The rejected step's memory proposal was discarded, not written.
+            self.assertFalse(
+                longterm.exists() and any(longterm.rglob("*.json"))
+            )
+
+    def test_human_reject_cap_blocks_the_run(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_approval_workspace(workspace, max_retries=2)
+            outcome = None
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                _finalize_response(started.prompt_package, {"finding": "v1"})
+
+                for cycle in range(3):
+                    verify = run_next_step(provider="codex")
+                    assert verify.prompt_package is not None
+                    self.assertEqual(verify.prompt_package.step_id, "verify")
+                    _finalize_response(verify.prompt_package, {"ok": False})
+
+                    outcome = submit_step_review(
+                        provider="codex",
+                        decision="reject",
+                        feedback={"comment": f"try {cycle}"},
+                    )
+                    if outcome.status is SkillExecutionStatus.WORKFLOW_BLOCKED:
+                        break
+                    assert outcome.prompt_package is not None
+                    self.assertEqual(outcome.prompt_package.step_id, "develop")
+                    _finalize_response(
+                        outcome.prompt_package, {"finding": f"v{cycle + 2}"}
+                    )
+
+            assert outcome is not None
+            self.assertEqual(outcome.status, SkillExecutionStatus.WORKFLOW_BLOCKED)
+
+    def test_human_reject_reruns_same_step_when_no_retry_step(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_workspace(workspace)
+            workflow_path = workspace / "workflows" / "demo.json"
+            workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+            workflow["steps"] = [
+                {
+                    "id": "intake",
+                    "agent": {"id": "worker", "version": "1.0"},
+                    "dependencies": [],
+                    "objective": "Normalize the input",
+                    "instructions": "Return the normalized value.",
+                    "inputBindings": {},
+                    "outputSchema": {"type": "object", "required": ["value"]},
+                    "skills": [{"id": "research-guide", "version": "1.0"}],
+                    "memorySelectors": [],
+                    "interactionPolicy": {"allowedActions": ["read"]},
+                    "humanApproval": True,
+                    "reviewPolicy": {"maxRetries": 5},
+                }
+            ]
+            _write_json(workflow_path, workflow)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                self.assertEqual(started.prompt_package.step_id, "intake")
+                _finalize_response(started.prompt_package, {"value": "first"})
+
+                rejected = submit_step_review(
+                    provider="codex",
+                    decision="reject",
+                    feedback={"comment": "use the official name"},
+                )
+
+            self.assertEqual(rejected.status, SkillExecutionStatus.PROMPT_READY)
+            assert rejected.prompt_package is not None
+            # No predecessor exists, so the same step re-runs with the feedback.
+            self.assertEqual(rejected.prompt_package.step_id, "intake")
+            self.assertEqual(rejected.prompt_package.attempt, 2)
+            self.assertIn("use the official name", rejected.prompt_package.prompt)
+
+    def test_run_next_step_on_approval_step_redirects_to_review(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_approval_workspace(workspace)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                _finalize_response(started.prompt_package, {"finding": "built"})
+                verify = run_next_step(provider="codex")
+                assert verify.prompt_package is not None
+                self.assertEqual(verify.prompt_package.step_id, "verify")
+                _finalize_response(verify.prompt_package, {"ok": True})
+
+                # Calling run-next-step on an approval step redirects to review-step
+                # and does not advance state.
+                redirect = run_next_step(provider="codex")
+
+            self.assertEqual(
+                redirect.status, SkillExecutionStatus.AWAITING_APPROVAL
+            )
+            self.assertEqual(redirect.reason_code, "USE_REVIEW_STEP")
+            self.assertEqual(redirect.revision, verify.revision)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from stepbrief.domain.models.audit import AuditEvent
@@ -28,6 +28,7 @@ class RunSnapshot:
     review_cycles: Mapping[str, int]
     validated_results: Mapping[str, Any]
     pending_user_input: Mapping[str, Any] | None
+    human_feedback: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

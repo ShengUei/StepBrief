@@ -4,7 +4,7 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from stepbrief.adapters.filesystem.structured_data import content_hash, load_mapping
-from stepbrief.application.commands import RunNextStep, StartWorkflow
+from stepbrief.application.commands import RunNextStep, StartWorkflow, SubmitStepReview
 from stepbrief.application.services.canonical_plan_compiler import CanonicalPlanCompiler
 from stepbrief.application.services.audit_writer import AuditWriter
 from stepbrief.application.services.context_builder import ContextBuilder
@@ -190,67 +190,19 @@ class WorkflowSkillFacade:
                     or run.current_request_id is None
                 ):
                     raise ValidationError("Active run has no current request")
-                self._verify_step_resources(plan, run.current_step_id)
-                request = self._handoff.load_request(
-                    run.run_id,
-                    run.current_step_id,
-                    run.current_attempt,
-                    run.current_request_id,
-                )
-                target = self._handoff.load_target(
-                    run.run_id,
-                    run.current_step_id,
-                    run.current_attempt,
-                    run.current_request_id,
-                )
-                inspection = self._handoff.inspect_output(target)
-                if not inspection.ready:
+                if self._step(plan, run.current_step_id).human_approval:
                     return self._result(
-                        SkillExecutionStatus.WAITING_FOR_OUTPUT,
+                        SkillExecutionStatus.AWAITING_APPROVAL,
                         run.run_id,
                         run.revision,
                         None,
-                        "EXPECTED_OUTPUT_NOT_READY",
-                        f"Expected response is not finalized: {target.final_path}",
+                        "USE_REVIEW_STEP",
+                        "This step requires the user's approval; submit the decision "
+                        "with the stepbrief-review-step Skill, not run-next-step.",
                     )
-                submission = self._handoff.read_output(target)
-                safe_submission = replace(
-                    submission,
-                    request_id=run.current_request_id,
-                    run_id=run.run_id,
-                    step_id=run.current_step_id,
-                    attempt=run.current_attempt,
-                )
-                try:
-                    response = self._response_validator.validate_envelope(
-                        request, submission
-                    )
-                    issues = self._response_validator.validate_result(request, response)
-                    proposals = self._memory.validate_proposals(response)
-                except ValidationError as error:
-                    issues = (
-                        self._validation_issue("INVALID_RESPONSE", str(error)),
-                    )
-                    self._handoff.save_rejected_response(safe_submission, issues)
-                    return self._result(
-                        SkillExecutionStatus.OUTPUT_REJECTED,
-                        run.run_id,
-                        run.revision,
-                        None,
-                        "OUTPUT_VALIDATION_FAILED",
-                        str(error),
-                    )
-                if issues:
-                    self._handoff.save_rejected_response(safe_submission, issues)
-                    return self._result(
-                        SkillExecutionStatus.OUTPUT_REJECTED,
-                        run.run_id,
-                        run.revision,
-                        None,
-                        "RESULT_SCHEMA_FAILED",
-                        "; ".join(issue.message for issue in issues),
-                    )
-
+                response, proposals, early = self._collect_and_validate(plan, run)
+                if early is not None:
+                    return early
                 self._handoff.save_accepted_response(response)
                 for proposal in proposals:
                     self._memory.promote(
@@ -260,78 +212,14 @@ class WorkflowSkillFacade:
                 updated = self._step_engine.accept_validated_response(
                     plan, run, response
                 )
-                next_step = self._step_engine.select_ready_step(plan, updated)
-                package = None
-                status = SkillExecutionStatus.WORKFLOW_BLOCKED
-                reason = "WORKFLOW_STOPPED"
-                message = ""
-                if next_step is not None:
-                    request_id = f"request-{uuid4().hex}"
-                    step_states = dict(updated.step_states)
-                    step_states[next_step] = "RUNNING"
-                    step_attempts = dict(updated.step_attempts)
-                    step_attempts[next_step] = step_attempts.get(next_step, 0) + 1
-                    updated = replace(
-                        updated,
-                        current_step_id=next_step,
-                        current_attempt=step_attempts[next_step],
-                        current_request_id=request_id,
-                        step_states=step_states,
-                        step_attempts=step_attempts,
-                    )
-                    package = self._prepare_prompt(plan, updated, next_step)
-                    status = SkillExecutionStatus.PROMPT_READY
-                    reason = "STEP_READY"
-                elif all(
-                    value == "COMPLETED" for value in updated.step_states.values()
-                ):
-                    updated = replace(updated, run_status="COMPLETED")
-                    status = SkillExecutionStatus.WORKFLOW_FINISHED
-                    reason = "ALL_STEPS_COMPLETED"
-                else:
-                    message = f"Workflow stopped with status {updated.run_status}"
-
-                operation = StoredOperation(
-                    operation_id=command.operation_id,
-                    command_hash=content_hash(
-                        {"runId": run.run_id, "revision": run.revision}
-                    ),
-                    result={
-                        "status": status.value,
-                        "runId": run.run_id,
-                        "revision": updated.revision,
-                    },
-                )
-                event = self._audit_writer.build_event(
-                    run.run_id,
-                    updated.revision,
-                    "WORKFLOW_FINISHED"
-                    if status is SkillExecutionStatus.WORKFLOW_FINISHED
-                    else "STEP_OUTPUT_ACCEPTED",
-                    {
-                        "completedStepId": response.step_id,
-                        "nextStepId": updated.current_step_id,
-                        "requestId": response.request_id,
-                    },
-                    run.run_status,
-                    updated.run_status,
-                )
-                self._run_state.commit(
-                    run.revision,
-                    RunCommit(updated, (event,), operation),
-                )
-                if status in {
-                    SkillExecutionStatus.WORKFLOW_FINISHED,
-                    SkillExecutionStatus.WORKFLOW_BLOCKED,
-                }:
-                    self._run_state.clear_active(run.run_id)
-                return self._result(
-                    status,
-                    run.run_id,
-                    updated.revision,
-                    package,
-                    reason,
-                    message,
+                return self._finalize_transition(
+                    command.operation_id,
+                    plan,
+                    run,
+                    updated,
+                    response.step_id,
+                    response.request_id,
+                    "STEP_OUTPUT_ACCEPTED",
                 )
         except (StepBriefError, OSError, KeyError, TypeError, ValueError) as error:
             return self._result(
@@ -342,6 +230,236 @@ class WorkflowSkillFacade:
                 type(error).__name__.upper(),
                 str(error),
             )
+
+    def submit_step_review(self, command: SubmitStepReview) -> SkillExecutionResult:
+        try:
+            with self._run_state.locked():
+                pointer = self._run_state.load_active()
+                if pointer is None:
+                    return self._result(
+                        SkillExecutionStatus.ERROR,
+                        None,
+                        None,
+                        None,
+                        "NO_ACTIVE_RUN",
+                        "No active workflow run exists",
+                    )
+                plan = self._run_state.load_plan(pointer.run_id)
+                run = self._run_state.load(pointer.run_id)
+                if (
+                    pointer.workflow_hash != plan.definition_hash
+                    or pointer.workflow_id != plan.workflow_id
+                    or run.run_id != pointer.run_id
+                ):
+                    raise ValidationError("Active pointer, plan, and run state disagree")
+                if (
+                    run.current_step_id is None
+                    or run.current_attempt is None
+                    or run.current_request_id is None
+                ):
+                    raise ValidationError("Active run has no current request")
+                if not self._step(plan, run.current_step_id).human_approval:
+                    return self._result(
+                        SkillExecutionStatus.ERROR,
+                        run.run_id,
+                        run.revision,
+                        None,
+                        "STEP_NOT_UNDER_REVIEW",
+                        "The current step does not require approval; use run-next-step.",
+                    )
+                if command.decision not in {"approve", "reject"}:
+                    raise ValidationError("decision must be 'approve' or 'reject'")
+                response, proposals, early = self._collect_and_validate(plan, run)
+                if early is not None:
+                    return early
+                if command.decision == "reject":
+                    updated = self._step_engine.reject(
+                        plan, run, run.current_step_id, command.feedback or {}
+                    )
+                    return self._finalize_transition(
+                        command.operation_id,
+                        plan,
+                        run,
+                        updated,
+                        response.step_id,
+                        response.request_id,
+                        "STEP_REJECTED",
+                    )
+                self._handoff.save_accepted_response(response)
+                for proposal in proposals:
+                    self._memory.promote(
+                        proposal,
+                        f"{response.request_id}-{proposal.proposal_index}",
+                    )
+                updated = self._step_engine.accept_validated_response(
+                    plan, run, response
+                )
+                return self._finalize_transition(
+                    command.operation_id,
+                    plan,
+                    run,
+                    updated,
+                    response.step_id,
+                    response.request_id,
+                    "STEP_APPROVED",
+                )
+        except (StepBriefError, OSError, KeyError, TypeError, ValueError) as error:
+            return self._result(
+                SkillExecutionStatus.ERROR,
+                None,
+                None,
+                None,
+                type(error).__name__.upper(),
+                str(error),
+            )
+
+    def _collect_and_validate(self, plan, run):
+        """Load and validate the current step's finalized response. Returns
+        (response, proposals, None) on success, or (None, None, result) when the
+        output is not ready or fails its contract."""
+        self._verify_step_resources(plan, run.current_step_id)
+        request = self._handoff.load_request(
+            run.run_id,
+            run.current_step_id,
+            run.current_attempt,
+            run.current_request_id,
+        )
+        target = self._handoff.load_target(
+            run.run_id,
+            run.current_step_id,
+            run.current_attempt,
+            run.current_request_id,
+        )
+        inspection = self._handoff.inspect_output(target)
+        if not inspection.ready:
+            return None, None, self._result(
+                SkillExecutionStatus.WAITING_FOR_OUTPUT,
+                run.run_id,
+                run.revision,
+                None,
+                "EXPECTED_OUTPUT_NOT_READY",
+                f"Expected response is not finalized: {target.final_path}",
+            )
+        submission = self._handoff.read_output(target)
+        safe_submission = replace(
+            submission,
+            request_id=run.current_request_id,
+            run_id=run.run_id,
+            step_id=run.current_step_id,
+            attempt=run.current_attempt,
+        )
+        try:
+            response = self._response_validator.validate_envelope(request, submission)
+            issues = self._response_validator.validate_result(request, response)
+            proposals = self._memory.validate_proposals(response)
+        except ValidationError as error:
+            self._handoff.save_rejected_response(
+                safe_submission,
+                (self._validation_issue("INVALID_RESPONSE", str(error)),),
+            )
+            return None, None, self._result(
+                SkillExecutionStatus.OUTPUT_REJECTED,
+                run.run_id,
+                run.revision,
+                None,
+                "OUTPUT_VALIDATION_FAILED",
+                str(error),
+            )
+        if issues:
+            self._handoff.save_rejected_response(safe_submission, issues)
+            return None, None, self._result(
+                SkillExecutionStatus.OUTPUT_REJECTED,
+                run.run_id,
+                run.revision,
+                None,
+                "RESULT_SCHEMA_FAILED",
+                "; ".join(issue.message for issue in issues),
+            )
+        return response, proposals, None
+
+    def _finalize_transition(
+        self,
+        operation_id: str,
+        plan: CanonicalPlan,
+        previous_run: RunSnapshot,
+        updated: RunSnapshot,
+        completed_step_id: str,
+        completed_request_id: str,
+        event_type: str,
+    ) -> SkillExecutionResult:
+        next_step = self._step_engine.select_ready_step(plan, updated)
+        package = None
+        status = SkillExecutionStatus.WORKFLOW_BLOCKED
+        reason = "WORKFLOW_STOPPED"
+        message = ""
+        if next_step is not None:
+            request_id = f"request-{uuid4().hex}"
+            step_states = dict(updated.step_states)
+            step_states[next_step] = "RUNNING"
+            step_attempts = dict(updated.step_attempts)
+            step_attempts[next_step] = step_attempts.get(next_step, 0) + 1
+            updated = replace(
+                updated,
+                current_step_id=next_step,
+                current_attempt=step_attempts[next_step],
+                current_request_id=request_id,
+                step_states=step_states,
+                step_attempts=step_attempts,
+            )
+            package = self._prepare_prompt(plan, updated, next_step)
+            status = SkillExecutionStatus.PROMPT_READY
+            reason = "STEP_READY"
+        elif all(
+            value == "COMPLETED" for value in updated.step_states.values()
+        ):
+            updated = replace(updated, run_status="COMPLETED")
+            status = SkillExecutionStatus.WORKFLOW_FINISHED
+            reason = "ALL_STEPS_COMPLETED"
+        else:
+            message = f"Workflow stopped with status {updated.run_status}"
+
+        operation = StoredOperation(
+            operation_id=operation_id,
+            command_hash=content_hash(
+                {"runId": previous_run.run_id, "revision": previous_run.revision}
+            ),
+            result={
+                "status": status.value,
+                "runId": previous_run.run_id,
+                "revision": updated.revision,
+            },
+        )
+        event = self._audit_writer.build_event(
+            previous_run.run_id,
+            updated.revision,
+            "WORKFLOW_FINISHED"
+            if status is SkillExecutionStatus.WORKFLOW_FINISHED
+            else event_type,
+            {
+                "completedStepId": completed_step_id,
+                "nextStepId": updated.current_step_id,
+                "requestId": completed_request_id,
+            },
+            previous_run.run_status,
+            updated.run_status,
+        )
+        self._run_state.commit(
+            previous_run.revision,
+            RunCommit(updated, (event,), operation),
+        )
+        if status in {
+            SkillExecutionStatus.WORKFLOW_FINISHED,
+            SkillExecutionStatus.WORKFLOW_BLOCKED,
+        }:
+            self._run_state.clear_active(previous_run.run_id)
+        return self._result(
+            status,
+            previous_run.run_id,
+            updated.revision,
+            package,
+            reason,
+            message,
+        )
 
     def _prepare_prompt(
         self,

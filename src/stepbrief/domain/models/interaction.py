@@ -47,6 +47,7 @@ class InteractionRequest:
     skills: tuple[SkillDocument, ...]
     interaction_policy: Mapping[str, Any]
     output_contract: Mapping[str, Any]
+    human_approval: bool = False
 
 
 @dataclass(frozen=True)

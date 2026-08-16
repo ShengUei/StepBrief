@@ -28,6 +28,7 @@
             }
           },
           "executionPolicy": {"type": "object"},
+          "humanApproval": {"type": "boolean"},
           "reviewPolicy": {
             "type": "object",
             "properties": {
@@ -37,7 +38,7 @@
               "retryStep": {"type": "string"},
               "maxRetries": {"type": "integer", "minimum": 1}
             },
-            "required": ["verdictField", "passValue", "retryValue", "retryStep", "maxRetries"]
+            "required": ["retryStep", "maxRetries"]
           }
         }
       }

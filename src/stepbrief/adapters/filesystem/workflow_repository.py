@@ -72,6 +72,7 @@ class ProjectWorkflowRepository:
             ),
             execution_policy=self._mapping(value.get("executionPolicy")),
             review_policy=self._mapping(value.get("reviewPolicy")),
+            human_approval=bool(value.get("humanApproval", False)),
         )
 
     def _subagent(self, value: Any) -> SubagentAssignment:

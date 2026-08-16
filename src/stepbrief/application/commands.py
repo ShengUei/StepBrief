@@ -14,3 +14,10 @@ class StartWorkflow:
 @dataclass(frozen=True)
 class RunNextStep:
     operation_id: str
+
+
+@dataclass(frozen=True)
+class SubmitStepReview:
+    operation_id: str
+    decision: str
+    feedback: Mapping[str, Any] | None

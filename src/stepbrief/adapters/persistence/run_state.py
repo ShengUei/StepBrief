@@ -128,6 +128,7 @@ class LocalRunStateAdapter:
             },
             validated_results=dict(data.get("validatedResults", {})),
             pending_user_input=data.get("pendingUserInput"),
+            human_feedback=dict(data.get("humanFeedback", {})),
         )
 
     def load_plan(self, run_id: str) -> CanonicalPlan:
@@ -254,6 +255,7 @@ class LocalRunStateAdapter:
             "reviewCycles": dict(snapshot.review_cycles),
             "validatedResults": dict(snapshot.validated_results),
             "pendingUserInput": snapshot.pending_user_input,
+            "humanFeedback": dict(snapshot.human_feedback),
         }
 
     @staticmethod
@@ -282,6 +284,7 @@ class LocalRunStateAdapter:
             ],
             "executionPolicy": dict(step.execution_policy),
             "reviewPolicy": dict(step.review_policy),
+            "humanApproval": step.human_approval,
         }
 
     @classmethod
@@ -321,4 +324,5 @@ class LocalRunStateAdapter:
             ),
             execution_policy=dict(data.get("executionPolicy", {})),
             review_policy=dict(data.get("reviewPolicy", {})),
+            human_approval=bool(data.get("humanApproval", False)),
         )

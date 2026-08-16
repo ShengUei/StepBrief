@@ -33,6 +33,7 @@ class StepDefinition:
     subagent_assignments: tuple[SubagentAssignment, ...] = ()
     execution_policy: Mapping[str, Any] = field(default_factory=dict)
     review_policy: Mapping[str, Any] = field(default_factory=dict)
+    human_approval: bool = False
 
 
 @dataclass(frozen=True)
