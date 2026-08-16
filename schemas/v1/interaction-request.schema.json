@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/interaction-request",
+  "title": "InteractionRequest",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {},
+    "requestId": {},
+    "runId": {},
+    "stepId": {},
+    "attempt": {},
+    "agent": {},
+    "subagentAssignments": {},
+    "executionPolicy": {},
+    "objective": {},
+    "stepInstructions": {},
+    "input": {},
+    "priorResults": {},
+    "memory": {},
+    "skills": {},
+    "interactionPolicy": {},
+    "outputContract": {}
+  },
+  "required": []
+}

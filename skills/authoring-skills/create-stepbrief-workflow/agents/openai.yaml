@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create StepBrief Workflow"
+  short_description: "Scaffold compliant workflows, agents, and skills"
+  default_prompt: "Use $create-stepbrief-workflow to turn my recurring task into a compliant StepBrief workflow."

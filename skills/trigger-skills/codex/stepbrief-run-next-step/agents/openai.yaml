@@ -1,0 +1,7 @@
+interface:
+  display_name: "Run Next StepBrief Step"
+  short_description: "Continue one workflow step with Codex agents"
+  default_prompt: "Use $stepbrief-run-next-step to run the next workflow step with Codex."
+
+policy:
+  allow_implicit_invocation: false

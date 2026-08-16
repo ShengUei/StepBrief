@@ -1,0 +1,7 @@
+interface:
+  display_name: "Start StepBrief Workflow"
+  short_description: "Start a workflow step with Codex-managed agents"
+  default_prompt: "Use $stepbrief-start-workflow to start this workflow with Codex."
+
+policy:
+  allow_implicit_invocation: false

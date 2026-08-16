@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/response-target",
+  "title": "ResponseTarget",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {},
+    "requestId": {},
+    "partialPath": {},
+    "finalPath": {}
+  },
+  "required": []
+}

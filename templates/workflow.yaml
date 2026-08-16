@@ -1,0 +1,54 @@
+schemaVersion:
+id:
+version:
+metadata:
+inputSchema:
+  type: object
+  required: [request]
+  properties:
+    request:
+      type: string
+steps:
+  - id: initialize-input
+    agent:
+      id: workflow-input-initializer
+      version: "1.0"
+    dependencies: []
+    inputBindings:
+      request: input.request
+    outputSchema:
+      type: object
+      required: []
+      properties: {}
+    skills:
+      - id:
+        version:
+    memorySelectors: []
+    interactionPolicy:
+      allowedActions: [read]
+    failurePolicy:
+      invalidOutput: reject
+  - id:
+    agent:
+      id:
+      version:
+    subagents:
+      - id:
+        agent:
+          id:
+          version:
+        objective:
+        skills:
+          - id:
+            version:
+    executionPolicy:
+      strategy: parallel-preferred
+      acceptance: output-contract
+    dependencies: [initialize-input]
+    inputBindings:
+    outputSchema:
+    skills:
+    memorySelectors:
+    interactionPolicy:
+      allowedActions:
+    failurePolicy:

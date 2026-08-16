@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "",
+  "packageId": "",
+  "runId": "",
+  "revision": 0,
+  "requestId": "",
+  "stepId": "",
+  "attempt": 0,
+  "prompt": "",
+  "promptHash": "",
+  "paths": {
+    "request": "",
+    "prompt": "",
+    "package": "",
+    "responseTemplate": "",
+    "responseTarget": "",
+    "partialResponse": "",
+    "finalResponse": ""
+  }
+}

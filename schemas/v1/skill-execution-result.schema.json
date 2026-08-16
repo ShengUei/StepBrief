@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/skill-execution-result",
+  "title": "SkillExecutionResult",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {},
+    "status": {},
+    "runId": {},
+    "revision": {},
+    "promptPackage": {},
+    "reasonCode": {},
+    "message": {}
+  },
+  "required": []
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/run-snapshot",
+  "title": "RunSnapshot",
+  "type": "object",
+  "properties": {
+    "runId": {},
+    "revision": {},
+    "runStatus": {},
+    "currentStepId": {},
+    "currentAttempt": {},
+    "currentRequestId": {},
+    "workflowInput": {},
+    "stepStates": {},
+    "stepAttempts": {},
+    "reviewCycles": {},
+    "validatedResults": {},
+    "pendingUserInput": {}
+  },
+  "required": []
+}

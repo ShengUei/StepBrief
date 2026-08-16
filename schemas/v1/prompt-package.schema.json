@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/prompt-package",
+  "title": "PromptPackage",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {},
+    "packageId": {},
+    "runId": {},
+    "revision": {},
+    "requestId": {},
+    "stepId": {},
+    "attempt": {},
+    "prompt": {},
+    "promptHash": {},
+    "paths": {}
+  },
+  "required": []
+}

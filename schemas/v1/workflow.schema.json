@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/workflow",
+  "title": "Workflow",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {},
+    "id": {},
+    "version": {},
+    "metadata": {},
+    "inputSchema": {},
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "subagents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "agent": {"type": "object"},
+                "objective": {"type": "string"},
+                "skills": {"type": "array"}
+              },
+              "required": ["id", "agent", "objective", "skills"]
+            }
+          },
+          "executionPolicy": {"type": "object"},
+          "reviewPolicy": {
+            "type": "object",
+            "properties": {
+              "verdictField": {"type": "string"},
+              "passValue": {},
+              "retryValue": {},
+              "retryStep": {"type": "string"},
+              "maxRetries": {"type": "integer", "minimum": 1}
+            },
+            "required": ["verdictField", "passValue", "retryValue", "retryStep", "maxRetries"]
+          }
+        }
+      }
+    }
+  },
+  "required": []
+}

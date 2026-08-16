@@ -1,0 +1,8 @@
+name = "<native_agent_name>"
+description = "<bounded_role_description>"
+model = "inherit"
+model_reasoning_effort = "medium"
+sandbox_mode = "read-only"
+developer_instructions = """
+<role_boundaries_and_host_tool_guidance>
+"""

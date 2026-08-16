@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stepbrief://schemas/v1/active-run",
+  "title": "ActiveRunPointer",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {},
+    "runId": {},
+    "statePath": {},
+    "workflowId": {},
+    "workflowHash": {}
+  },
+  "required": []
+}
