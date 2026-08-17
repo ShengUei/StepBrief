@@ -73,6 +73,8 @@ class ProjectWorkflowRepository:
             execution_policy=self._mapping(value.get("executionPolicy")),
             review_policy=self._mapping(value.get("reviewPolicy")),
             human_approval=bool(value.get("humanApproval", False)),
+            when=self._mapping(value.get("when")),
+            loop_policy=self._mapping(value.get("loopPolicy")),
         )
 
     def _subagent(self, value: Any) -> SubagentAssignment:

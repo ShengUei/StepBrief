@@ -129,6 +129,15 @@ class LocalRunStateAdapter:
             validated_results=dict(data.get("validatedResults", {})),
             pending_user_input=data.get("pendingUserInput"),
             human_feedback=dict(data.get("humanFeedback", {})),
+            failure_cycles={
+                str(key): int(value)
+                for key, value in data.get("failureCycles", {}).items()
+            },
+            failure_feedback=dict(data.get("failureFeedback", {})),
+            loop_cycles={
+                str(key): int(value)
+                for key, value in data.get("loopCycles", {}).items()
+            },
         )
 
     def load_plan(self, run_id: str) -> CanonicalPlan:
@@ -256,6 +265,9 @@ class LocalRunStateAdapter:
             "validatedResults": dict(snapshot.validated_results),
             "pendingUserInput": snapshot.pending_user_input,
             "humanFeedback": dict(snapshot.human_feedback),
+            "failureCycles": dict(snapshot.failure_cycles),
+            "failureFeedback": dict(snapshot.failure_feedback),
+            "loopCycles": dict(snapshot.loop_cycles),
         }
 
     @staticmethod
@@ -285,6 +297,8 @@ class LocalRunStateAdapter:
             "executionPolicy": dict(step.execution_policy),
             "reviewPolicy": dict(step.review_policy),
             "humanApproval": step.human_approval,
+            "when": dict(step.when),
+            "loopPolicy": dict(step.loop_policy),
         }
 
     @classmethod
@@ -325,4 +339,6 @@ class LocalRunStateAdapter:
             execution_policy=dict(data.get("executionPolicy", {})),
             review_policy=dict(data.get("reviewPolicy", {})),
             human_approval=bool(data.get("humanApproval", False)),
+            when=dict(data.get("when", {})),
+            loop_policy=dict(data.get("loopPolicy", {})),
         )

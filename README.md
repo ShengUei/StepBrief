@@ -90,21 +90,44 @@ You describe the task and the per-step requirements; the Skill produces a
 workflow whose steps already declare their agents, skills, dependencies, and
 output contracts.
 
+If you are not yet sure how — or whether — to structure your task as a workflow,
+start with the design Skill: it discusses the need with you, judges whether a
+workflow even fits, and co-designs the steps before handing off to the builder above.
+
+> Use `skills/authoring-skills/design-stepbrief-workflow` to work out whether and
+> how to turn <your task> into a workflow.
+
 ## How execution is decided
 
 - **Human-gated.** One step runs per explicit invocation; there is no automatic
   progression between steps.
 - **Contract-first.** A step passes only when every required output satisfies its
-  contract. A bounded `reviewPolicy` can return a failed verification to one
-  direct dependency with actionable feedback; only a `pass` releases the steps
-  that depend on it.
+  contract. A bounded `reviewPolicy` can return a failed verification to an earlier
+  step (`retryStep`, any ancestor) with actionable feedback; that step **and every
+  step downstream of it** re-run on the new output, and only a `pass` releases the
+  steps that depend on it.
 - **Human approval (opt-in).** A step marked `humanApproval: true` requires the
   user's sign-off: its prompt says so, and after finishing it you submit the user's
   decision with the `stepbrief-review-step` Skill (instead of run-next-step). On
   **approve** the step completes, memory is written, and the workflow advances; on
   **reject with feedback** the work returns to the step's `reviewPolicy.retryStep`
-  predecessor carrying the feedback — or re-runs the step itself when no `retryStep`
-  is set — capped at `maxRetries`. Memory is written only after approval.
+  (any ancestor) — re-running it and every step downstream of it — carrying the
+  feedback, or re-runs the step itself when no `retryStep` is set, capped at
+  `maxRetries`. Memory is written only after approval.
+- **Conditional branching.** A step may carry a `when` condition —
+  `when: { field: results.<step>.<path>, equals: <value> }` with exactly one operator
+  (`equals` / `notEquals` / `in` / `exists`). When the step's dependencies are settled
+  the engine evaluates it; if it fails the step is **skipped** (no AI turn) and the run
+  continues. Skips propagate and independent branches re-merge — express if/else as two
+  steps carrying opposite conditions on the same predecessor.
+- **Failure retry.** A step may declare `failurePolicy: { onFailure: retry, maxAttempts: N }`.
+  When it returns `status: "failed"` it re-runs — with the previous attempt's errors surfaced
+  in the prompt — up to `N` attempts, then the run stops (`WORKFLOW_BLOCKED`). Without the
+  policy a failed step ends the run immediately.
+- **Bounded loop (`while`).** A step may declare `loopPolicy: { condition, retryStep, maxIterations }`.
+  After it completes, the engine evaluates `condition` (a `when`-style predicate, which can read the
+  step's own fresh output); **while** it holds, it reopens `retryStep` and everything downstream — the
+  loop body — for another pass, up to `maxIterations`, after which the loop exits and the run continues.
 - **Outcome-based.** Sub-agent delegation and parallel execution are *requested*
   strategies, not acceptance criteria — a step passes on its output contract
   however the host AI produced it.
@@ -131,6 +154,7 @@ canonical data remain English.
 - `workflows/`: portable workflow definitions
 - `skills/trigger-skills/claude/`, `skills/trigger-skills/codex/`: provider-specific start, next-step, and review-step Skills
 - `skills/domain-skills/<workflow>/`: workflow-domain Skills; each sub-agent assignment receives only its declared Skills
+- `skills/authoring-skills/design-stepbrief-workflow/`: discusses a need, judges fit, and co-designs the step graph before building
 - `skills/authoring-skills/create-stepbrief-workflow/`: scaffolds compliant workflow, native-agent, domain-skill, and test bundles
 - `agents/claude/<workflow>/*.md`, `agents/codex/<workflow>/*.toml`: project-managed native agents
 - `templates/`: generic project and protocol scaffolds only; not runtime workflow resources

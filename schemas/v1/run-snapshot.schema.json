@@ -16,7 +16,10 @@
     "reviewCycles": {},
     "validatedResults": {},
     "pendingUserInput": {},
-    "humanFeedback": {}
+    "humanFeedback": {},
+    "failureCycles": {},
+    "failureFeedback": {},
+    "loopCycles": {}
   },
   "required": []
 }

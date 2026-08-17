@@ -93,7 +93,7 @@ class WorkflowSkillFacade:
                     validated_results={},
                     pending_user_input=None,
                 )
-                step_id = self._step_engine.select_ready_step(plan, base)
+                base, step_id = self._step_engine.advance_to_runnable(plan, base)
                 if step_id is None:
                     raise ValidationError("Workflow has no executable first step")
                 request_id = f"request-{uuid4().hex}"
@@ -387,7 +387,7 @@ class WorkflowSkillFacade:
         completed_request_id: str,
         event_type: str,
     ) -> SkillExecutionResult:
-        next_step = self._step_engine.select_ready_step(plan, updated)
+        updated, next_step = self._step_engine.advance_to_runnable(plan, updated)
         package = None
         status = SkillExecutionStatus.WORKFLOW_BLOCKED
         reason = "WORKFLOW_STOPPED"
@@ -410,7 +410,8 @@ class WorkflowSkillFacade:
             status = SkillExecutionStatus.PROMPT_READY
             reason = "STEP_READY"
         elif all(
-            value == "COMPLETED" for value in updated.step_states.values()
+            value in {"COMPLETED", "SKIPPED"}
+            for value in updated.step_states.values()
         ):
             updated = replace(updated, run_status="COMPLETED")
             status = SkillExecutionStatus.WORKFLOW_FINISHED

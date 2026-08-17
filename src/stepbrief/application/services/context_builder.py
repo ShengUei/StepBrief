@@ -70,6 +70,15 @@ class ContextBuilder:
                     "result": human_feedback.get("feedback", {}),
                 }
             )
+        failure_context = run.failure_feedback.get(step_id)
+        if isinstance(failure_context, Mapping):
+            prior_results.append(
+                {
+                    "stepId": step_id,
+                    "kind": "failureContext",
+                    "result": failure_context,
+                }
+            )
         return InteractionRequest(
             schema_version="1.0",
             request_id=run.current_request_id,

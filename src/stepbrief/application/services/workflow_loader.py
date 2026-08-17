@@ -1,5 +1,6 @@
 from stepbrief.domain.errors import ValidationError
 from stepbrief.domain.models.workflow import WorkflowDocument, WorkflowRef
+from stepbrief.domain.services import condition_evaluator
 from stepbrief.ports.workflow_repository import WorkflowRepositoryPort
 
 
@@ -21,6 +22,7 @@ class WorkflowLoader:
         if any(not step_id for step_id in step_ids) or len(set(step_ids)) != len(step_ids):
             raise ValidationError("Workflow step ids must be non-empty and unique")
         known = set(step_ids)
+        steps_by_id = {step.step_id: step for step in workflow.steps}
         for step in workflow.steps:
             if not step.agent_ref:
                 raise ValidationError(f"Step {step.step_id} requires an agent")
@@ -54,7 +56,13 @@ class WorkflowLoader:
                     "with retryStep and maxRetries"
                 )
             if step.review_policy:
-                self._validate_review_policy(step)
+                self._validate_review_policy(step, steps_by_id)
+            if step.when:
+                self._validate_when(step)
+            if step.failure_policy:
+                self._validate_failure_policy(step)
+            if step.loop_policy:
+                self._validate_loop_policy(step, steps_by_id)
         visiting: set[str] = set()
         visited: set[str] = set()
         dependencies = {step.step_id: step.dependencies for step in workflow.steps}
@@ -74,7 +82,125 @@ class WorkflowLoader:
             visit(step_id)
 
     @staticmethod
-    def _validate_review_policy(step) -> None:
+    def _validate_when(step) -> None:
+        when = step.when
+        field = when.get("field")
+        if not isinstance(field, str) or not (
+            field.startswith("results.") or field.startswith("input.")
+        ):
+            raise ValidationError(
+                f"Step {step.step_id} when.field must be a results.* or input.* path"
+            )
+        operators = [key for key in when if key != "field"]
+        if len(operators) != 1 or operators[0] not in condition_evaluator.OPERATORS:
+            raise ValidationError(
+                f"Step {step.step_id} when must have exactly one operator "
+                f"({', '.join(condition_evaluator.OPERATORS)})"
+            )
+        operator = operators[0]
+        if operator == "in" and not isinstance(when["in"], list):
+            raise ValidationError(f"Step {step.step_id} when.in must be a list")
+        if operator == "exists" and not isinstance(when["exists"], bool):
+            raise ValidationError(f"Step {step.step_id} when.exists must be a boolean")
+        if field.startswith("results."):
+            referenced = field[len("results."):].split(".", 1)[0]
+            if referenced not in step.dependencies:
+                raise ValidationError(
+                    f"Step {step.step_id} when.field references {referenced!r}, "
+                    "which must be a direct dependency"
+                )
+
+    @staticmethod
+    def _validate_loop_policy(step, steps_by_id) -> None:
+        if step.review_policy or step.human_approval:
+            raise ValidationError(
+                f"Step {step.step_id} loopPolicy cannot be combined with "
+                "reviewPolicy or humanApproval"
+            )
+        policy = step.loop_policy
+        condition = policy.get("condition")
+        if not isinstance(condition, dict):
+            raise ValidationError(
+                f"Step {step.step_id} loopPolicy.condition is required"
+            )
+        field = condition.get("field")
+        if not isinstance(field, str) or not (
+            field.startswith("results.") or field.startswith("input.")
+        ):
+            raise ValidationError(
+                f"Step {step.step_id} loopPolicy.condition.field must be a "
+                "results.* or input.* path"
+            )
+        operators = [key for key in condition if key != "field"]
+        if len(operators) != 1 or operators[0] not in condition_evaluator.OPERATORS:
+            raise ValidationError(
+                f"Step {step.step_id} loopPolicy.condition must have exactly one "
+                f"operator ({', '.join(condition_evaluator.OPERATORS)})"
+            )
+        if field.startswith("results."):
+            referenced = field[len("results."):].split(".", 1)[0]
+            if referenced != step.step_id and not WorkflowLoader._is_ancestor(
+                steps_by_id, step, referenced
+            ):
+                raise ValidationError(
+                    f"Step {step.step_id} loopPolicy.condition.field references "
+                    f"{referenced!r}, which must be this step or an ancestor"
+                )
+        retry_step = policy.get("retryStep")
+        if retry_step is not None and not WorkflowLoader._is_ancestor(
+            steps_by_id, step, retry_step
+        ):
+            raise ValidationError(
+                f"Step {step.step_id} loopPolicy.retryStep must be an ancestor of the step"
+            )
+        max_iterations = policy.get("maxIterations")
+        if (
+            isinstance(max_iterations, bool)
+            or not isinstance(max_iterations, int)
+            or max_iterations < 1
+        ):
+            raise ValidationError(
+                f"Step {step.step_id} loopPolicy.maxIterations must be a positive integer"
+            )
+
+    @staticmethod
+    def _validate_failure_policy(step) -> None:
+        on_failure = step.failure_policy.get("onFailure")
+        if on_failure is None:
+            return
+        if on_failure != "retry":
+            raise ValidationError(
+                f"Step {step.step_id} failurePolicy.onFailure must be 'retry'"
+            )
+        max_attempts = step.failure_policy.get("maxAttempts")
+        if (
+            isinstance(max_attempts, bool)
+            or not isinstance(max_attempts, int)
+            or max_attempts < 1
+        ):
+            raise ValidationError(
+                f"Step {step.step_id} failurePolicy.maxAttempts must be a positive integer"
+            )
+
+    @staticmethod
+    def _is_ancestor(steps_by_id, step, target) -> bool:
+        """True when `target` is a transitive dependency of `step`."""
+        seen: set[str] = set()
+        stack = list(step.dependencies)
+        while stack:
+            dependency = stack.pop()
+            if dependency == target:
+                return True
+            if dependency in seen:
+                continue
+            seen.add(dependency)
+            ancestor = steps_by_id.get(dependency)
+            if ancestor is not None:
+                stack.extend(ancestor.dependencies)
+        return False
+
+    @staticmethod
+    def _validate_review_policy(step, steps_by_id) -> None:
         policy = step.review_policy
         # A human-approval step supplies the verdict itself, so only maxRetries is
         # required; its retryStep is optional (absent = a rejection re-runs this
@@ -90,9 +216,12 @@ class WorkflowLoader:
                 f"Step {step.step_id} reviewPolicy is incomplete"
             )
         retry_step = policy.get("retryStep")
-        if retry_step is not None and retry_step not in step.dependencies:
+        if retry_step is not None and not WorkflowLoader._is_ancestor(
+            steps_by_id, step, retry_step
+        ):
             raise ValidationError(
-                f"Step {step.step_id} review retryStep must be a direct dependency"
+                f"Step {step.step_id} review retryStep must be a dependency "
+                "(direct or transitive) of the step"
             )
         max_retries = policy["maxRetries"]
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 1:

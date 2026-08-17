@@ -52,12 +52,36 @@ steps:
     interactionPolicy:
       allowedActions:
     failurePolicy:
+      # onFailure retries a step that returns status "failed" up to maxAttempts
+      # (the prior errors are surfaced in the retry prompt); omit onFailure to end
+      # the run when a step fails.
       invalidOutput: reject
+      onFailure: retry
+      maxAttempts: 2
     # Pause this step for the user to approve/reject before it counts as complete.
     # Approve promotes memory and advances; reject returns work to reviewPolicy.retryStep
-    # (a direct dependency) with the user's feedback, or re-runs this step when retryStep
-    # is omitted. Bounded by maxRetries. Set humanApproval false to auto-accept on contract.
+    # (any ancestor; it and every step downstream of it re-run) with the user's feedback,
+    # or re-runs this step when retryStep is omitted. Bounded by maxRetries. Set
+    # humanApproval false to auto-accept on contract.
     humanApproval: false
     reviewPolicy:
       retryStep:
       maxRetries: 5
+    # Optional condition: run this step only when it holds, else it is SKIPPED.
+    # field is a results.<step>.<path> or input.<path> binding; use exactly one
+    # operator: equals | notEquals | in (list) | exists (bool). Model if/else as
+    # two steps with opposite conditions on the same predecessor. Omit to always run.
+    when:
+      field:
+      equals:
+    # Optional bounded while-loop (mutually exclusive with reviewPolicy/humanApproval).
+    # After this step completes, while condition holds, reopen retryStep (an ancestor)
+    # and its downstream for another pass, up to maxIterations, then exit and continue.
+    # condition is a when-style predicate and may read this step's own output; omit
+    # retryStep to re-run just this step.
+    loopPolicy:
+      condition:
+        field:
+        equals:
+      retryStep:
+      maxIterations: 5

@@ -28,7 +28,34 @@
             }
           },
           "executionPolicy": {"type": "object"},
+          "failurePolicy": {
+            "type": "object",
+            "properties": {
+              "onFailure": {"enum": ["retry"]},
+              "maxAttempts": {"type": "integer", "minimum": 1}
+            }
+          },
           "humanApproval": {"type": "boolean"},
+          "when": {
+            "type": "object",
+            "properties": {
+              "field": {"type": "string"},
+              "equals": {},
+              "notEquals": {},
+              "in": {"type": "array"},
+              "exists": {"type": "boolean"}
+            },
+            "required": ["field"]
+          },
+          "loopPolicy": {
+            "type": "object",
+            "properties": {
+              "condition": {"type": "object"},
+              "retryStep": {"type": "string"},
+              "maxIterations": {"type": "integer", "minimum": 1}
+            },
+            "required": ["condition", "maxIterations"]
+          },
           "reviewPolicy": {
             "type": "object",
             "properties": {

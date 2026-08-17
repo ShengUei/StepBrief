@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design StepBrief Workflow"
+  short_description: "Clarify a need and co-design a workflow before building"
+  default_prompt: "Use $design-stepbrief-workflow to help me work out whether and how to turn my task into a StepBrief workflow."

@@ -29,6 +29,9 @@ class RunSnapshot:
     validated_results: Mapping[str, Any]
     pending_user_input: Mapping[str, Any] | None
     human_feedback: Mapping[str, Any] = field(default_factory=dict)
+    failure_cycles: Mapping[str, int] = field(default_factory=dict)
+    failure_feedback: Mapping[str, Any] = field(default_factory=dict)
+    loop_cycles: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

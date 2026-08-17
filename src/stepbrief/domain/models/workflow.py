@@ -34,6 +34,8 @@ class StepDefinition:
     execution_policy: Mapping[str, Any] = field(default_factory=dict)
     review_policy: Mapping[str, Any] = field(default_factory=dict)
     human_approval: bool = False
+    when: Mapping[str, Any] = field(default_factory=dict)
+    loop_policy: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

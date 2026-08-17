@@ -117,6 +117,48 @@ def _finalize_response(
     package.paths.partial_response_path.replace(package.paths.final_response_path)
 
 
+def _finalize_failed(package, errors: list[dict]) -> None:
+    value = {
+        "schemaVersion": "1.0",
+        "requestId": package.request_id,
+        "runId": package.run_id,
+        "stepId": package.step_id,
+        "attempt": package.attempt,
+        "status": "failed",
+        "result": {},
+        "subagentResults": [],
+        "userInteractions": [],
+        "artifacts": [],
+        "memoryProposals": [],
+        "errors": errors,
+    }
+    _write_json(package.paths.partial_response_path, value)
+    package.paths.partial_response_path.replace(package.paths.final_response_path)
+
+
+def _build_failure_workspace(root: Path, max_attempts: int = 2) -> None:
+    """A single step that retries on failure up to max_attempts."""
+    _build_workspace(root)
+    workflow_path = root / "workflows" / "demo.json"
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    workflow["steps"] = [
+        {
+            "id": "task",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": [],
+            "objective": "Do the task",
+            "instructions": "Complete the task.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["done"]},
+            "skills": [{"id": "research-guide", "version": "1.0"}],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+            "failurePolicy": {"onFailure": "retry", "maxAttempts": max_attempts},
+        },
+    ]
+    _write_json(workflow_path, workflow)
+
+
 def _build_approval_workspace(root: Path, max_retries: int = 5) -> None:
     """A develop -> verify workflow where verify pauses for human approval and a
     rejection routes back to develop (its direct-dependency predecessor)."""
@@ -163,6 +205,155 @@ _GOVERNED_PROPOSAL = [
         "tags": [],
     }
 ]
+
+
+def _build_branch_workspace(root: Path) -> None:
+    """decide -> { deploy (when verdict==pass) | fix (when verdict==fail) } -> notify."""
+
+    def _worker_step(step_id, deps, required, when=None, skills=None):
+        step = {
+            "id": step_id,
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": list(deps),
+            "objective": f"Step {step_id}",
+            "instructions": f"Produce the {step_id} result.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": [required]},
+            "skills": skills or [],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+        }
+        if when is not None:
+            step["when"] = when
+        return step
+
+    _build_workspace(root)
+    workflow_path = root / "workflows" / "demo.json"
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    workflow["steps"] = [
+        _worker_step(
+            "decide", [], "verdict", skills=[{"id": "research-guide", "version": "1.0"}]
+        ),
+        _worker_step(
+            "deploy", ["decide"], "done",
+            when={"field": "results.decide.verdict", "equals": "pass"},
+        ),
+        _worker_step(
+            "fix", ["decide"], "done",
+            when={"field": "results.decide.verdict", "equals": "fail"},
+        ),
+        _worker_step("notify", ["deploy", "fix"], "sent"),
+    ]
+    _write_json(workflow_path, workflow)
+
+
+def _build_cascade_workspace(root: Path, max_retries: int = 2) -> None:
+    """develop -> verify -> review, where review's verdict retries back to develop
+    (a transitive ancestor); verify must re-run on the new develop output."""
+    _build_workspace(root)
+    workflow_path = root / "workflows" / "demo.json"
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    workflow["steps"] = [
+        {
+            "id": "develop",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": [],
+            "objective": "Develop",
+            "instructions": "Produce the code.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["code"]},
+            "skills": [{"id": "research-guide", "version": "1.0"}],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+        },
+        {
+            "id": "verify",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": ["develop"],
+            "objective": "Verify",
+            "instructions": "Verify the code.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["ok"]},
+            "skills": [],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+        },
+        {
+            "id": "review",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": ["verify"],
+            "objective": "Review",
+            "instructions": "Return pass or retry.",
+            "inputBindings": {},
+            "outputSchema": {
+                "type": "object",
+                "required": ["verdict"],
+                "properties": {"verdict": {"type": "string", "enum": ["pass", "retry"]}},
+            },
+            "skills": [],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+            "reviewPolicy": {
+                "verdictField": "verdict",
+                "passValue": "pass",
+                "retryValue": "retry",
+                "retryStep": "develop",
+                "maxRetries": max_retries,
+            },
+        },
+    ]
+    _write_json(workflow_path, workflow)
+
+
+def _build_loop_workspace(root: Path, max_iterations: int = 5) -> None:
+    """refine -> check (loops back to refine while not done) -> publish."""
+    _build_workspace(root)
+    workflow_path = root / "workflows" / "demo.json"
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    workflow["steps"] = [
+        {
+            "id": "refine",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": [],
+            "objective": "Refine",
+            "instructions": "Refine the draft.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["draft"]},
+            "skills": [{"id": "research-guide", "version": "1.0"}],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+        },
+        {
+            "id": "check",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": ["refine"],
+            "objective": "Check",
+            "instructions": "Return whether the draft is done.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["done"]},
+            "skills": [],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": ["read"]},
+            "loopPolicy": {
+                "condition": {"field": "results.check.done", "equals": False},
+                "retryStep": "refine",
+                "maxIterations": max_iterations,
+            },
+        },
+        {
+            "id": "publish",
+            "agent": {"id": "worker", "version": "1.0"},
+            "dependencies": ["check"],
+            "objective": "Publish",
+            "instructions": "Publish the result.",
+            "inputBindings": {},
+            "outputSchema": {"type": "object", "required": ["sent"]},
+            "skills": [],
+            "memorySelectors": [],
+            "interactionPolicy": {"allowedActions": []},
+        },
+    ]
+    _write_json(workflow_path, workflow)
 
 
 class SkillDrivenWorkflowTests(unittest.TestCase):
@@ -794,17 +985,275 @@ class SkillDrivenWorkflowTests(unittest.TestCase):
                 verify = run_next_step(provider="codex")
                 assert verify.prompt_package is not None
                 self.assertEqual(verify.prompt_package.step_id, "verify")
-                _finalize_response(verify.prompt_package, {"ok": True})
+                _finalize_response(
+                    verify.prompt_package, {"ok": True}, _GOVERNED_PROPOSAL
+                )
 
                 # Calling run-next-step on an approval step redirects to review-step
-                # and does not advance state.
+                # and must not accept it, promote memory, or advance state.
                 redirect = run_next_step(provider="codex")
 
+            longterm = workspace / ".stepbrief" / "memory" / "long-term"
+            accepted_verify = (
+                workspace
+                / ".stepbrief"
+                / "memory"
+                / "accepted"
+                / started.run_id
+                / "verify"
+            )
             self.assertEqual(
                 redirect.status, SkillExecutionStatus.AWAITING_APPROVAL
             )
             self.assertEqual(redirect.reason_code, "USE_REVIEW_STEP")
             self.assertEqual(redirect.revision, verify.revision)
+            # Engine-level guarantee: no memory promotion and no acceptance of the
+            # approval step through run-next-step.
+            self.assertFalse(longterm.exists() and any(longterm.rglob("*.json")))
+            self.assertFalse(accepted_verify.exists())
+
+    def test_conditional_branch_runs_match_skips_other_and_remerges(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_branch_workspace(workspace)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                self.assertEqual(started.prompt_package.step_id, "decide")
+                _finalize_response(started.prompt_package, {"verdict": "pass"})
+
+                after_decide = run_next_step(provider="codex")
+                assert after_decide.prompt_package is not None
+                self.assertEqual(after_decide.prompt_package.step_id, "deploy")
+                _finalize_response(after_decide.prompt_package, {"done": True})
+
+                # fix (when verdict==fail) is skipped; the re-merge step runs next.
+                after_deploy = run_next_step(provider="codex")
+                assert after_deploy.prompt_package is not None
+                self.assertEqual(after_deploy.prompt_package.step_id, "notify")
+                _finalize_response(after_deploy.prompt_package, {"sent": True})
+
+                finished = run_next_step(provider="codex")
+
+            self.assertEqual(
+                finished.status, SkillExecutionStatus.WORKFLOW_FINISHED
+            )
+            state = json.loads(
+                (
+                    workspace / ".stepbrief" / "runs" / started.run_id / "state.json"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(state["stepStates"]["deploy"], "COMPLETED")
+            self.assertEqual(state["stepStates"]["fix"], "SKIPPED")
+            self.assertEqual(state["stepStates"]["notify"], "COMPLETED")
+
+    def test_cascade_retry_reruns_the_intermediate_step(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_cascade_workspace(workspace, max_retries=2)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                self.assertEqual(started.prompt_package.step_id, "develop")
+                _finalize_response(started.prompt_package, {"code": "v1"})
+
+                verify1 = run_next_step(provider="codex")
+                assert verify1.prompt_package is not None
+                self.assertEqual(verify1.prompt_package.step_id, "verify")
+                self.assertEqual(verify1.prompt_package.attempt, 1)
+                _finalize_response(verify1.prompt_package, {"ok": True})
+
+                review1 = run_next_step(provider="codex")
+                assert review1.prompt_package is not None
+                self.assertEqual(review1.prompt_package.step_id, "review")
+                _finalize_response(review1.prompt_package, {"verdict": "retry"})
+
+                # Cascade: reopen develop + verify + review; next prompt is develop.
+                redo_develop = run_next_step(provider="codex")
+                assert redo_develop.prompt_package is not None
+                self.assertEqual(redo_develop.prompt_package.step_id, "develop")
+                self.assertEqual(redo_develop.prompt_package.attempt, 2)
+                self.assertIn("reviewFeedback", redo_develop.prompt_package.prompt)
+                _finalize_response(redo_develop.prompt_package, {"code": "v2"})
+
+                # The discriminating check: verify re-runs (attempt 2). Without
+                # cascade it would stay COMPLETED and be skipped.
+                verify2 = run_next_step(provider="codex")
+                assert verify2.prompt_package is not None
+                self.assertEqual(verify2.prompt_package.step_id, "verify")
+                self.assertEqual(verify2.prompt_package.attempt, 2)
+                _finalize_response(verify2.prompt_package, {"ok": True})
+
+                review2 = run_next_step(provider="codex")
+                assert review2.prompt_package is not None
+                self.assertEqual(review2.prompt_package.step_id, "review")
+                _finalize_response(review2.prompt_package, {"verdict": "pass"})
+
+                finished = run_next_step(provider="codex")
+
+            self.assertEqual(
+                finished.status, SkillExecutionStatus.WORKFLOW_FINISHED
+            )
+
+    def test_failure_policy_retries_then_completes(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_failure_workspace(workspace, max_attempts=2)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                self.assertEqual(started.prompt_package.step_id, "task")
+                _finalize_failed(
+                    started.prompt_package,
+                    [{"code": "BOOM", "message": "kaboom"}],
+                )
+
+                retry = run_next_step(provider="codex")
+                assert retry.prompt_package is not None
+                # Same step re-runs (attempt 2) with the prior errors surfaced.
+                self.assertEqual(retry.prompt_package.step_id, "task")
+                self.assertEqual(retry.prompt_package.attempt, 2)
+                self.assertIn("failureContext", retry.prompt_package.prompt)
+                self.assertIn("BOOM", retry.prompt_package.prompt)
+                _finalize_response(retry.prompt_package, {"done": True})
+
+                finished = run_next_step(provider="codex")
+
+            self.assertEqual(
+                finished.status, SkillExecutionStatus.WORKFLOW_FINISHED
+            )
+
+    def test_failure_policy_blocks_after_max_attempts(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_failure_workspace(workspace, max_attempts=2)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                _finalize_failed(started.prompt_package, [{"code": "BOOM"}])
+
+                retry = run_next_step(provider="codex")
+                assert retry.prompt_package is not None
+                self.assertEqual(retry.prompt_package.attempt, 2)
+                _finalize_failed(retry.prompt_package, [{"code": "BOOM"}])
+
+                blocked = run_next_step(provider="codex")
+
+            self.assertEqual(
+                blocked.status, SkillExecutionStatus.WORKFLOW_BLOCKED
+            )
+
+    def test_loop_iterates_until_condition_false_then_continues(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_loop_workspace(workspace, max_iterations=5)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                self.assertEqual(started.prompt_package.step_id, "refine")
+                _finalize_response(started.prompt_package, {"draft": "v1"})
+
+                check1 = run_next_step(provider="codex")
+                assert check1.prompt_package is not None
+                self.assertEqual(check1.prompt_package.step_id, "check")
+                _finalize_response(check1.prompt_package, {"done": False})
+
+                # Loop condition holds -> refine re-runs (attempt 2).
+                refine2 = run_next_step(provider="codex")
+                assert refine2.prompt_package is not None
+                self.assertEqual(refine2.prompt_package.step_id, "refine")
+                self.assertEqual(refine2.prompt_package.attempt, 2)
+                _finalize_response(refine2.prompt_package, {"draft": "v2"})
+
+                check2 = run_next_step(provider="codex")
+                assert check2.prompt_package is not None
+                self.assertEqual(check2.prompt_package.step_id, "check")
+                _finalize_response(check2.prompt_package, {"done": True})
+
+                # Condition false -> loop exits, publish runs.
+                publish = run_next_step(provider="codex")
+                assert publish.prompt_package is not None
+                self.assertEqual(publish.prompt_package.step_id, "publish")
+                _finalize_response(publish.prompt_package, {"sent": True})
+
+                finished = run_next_step(provider="codex")
+
+            self.assertEqual(
+                finished.status, SkillExecutionStatus.WORKFLOW_FINISHED
+            )
+
+    def test_loop_exits_and_proceeds_when_cap_reached(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            _build_loop_workspace(workspace, max_iterations=2)
+            with patch.dict(
+                os.environ,
+                {"STEPBRIEF_WORKSPACE": str(workspace)},
+                clear=False,
+            ):
+                started = start_workflow(
+                    "demo", workspace / "input.json", provider="codex"
+                )
+                assert started.prompt_package is not None
+                _finalize_response(started.prompt_package, {"draft": "v1"})
+
+                # check always says not-done; the cap allows 2 loop-backs.
+                for _ in range(2):
+                    check = run_next_step(provider="codex")
+                    assert check.prompt_package is not None
+                    self.assertEqual(check.prompt_package.step_id, "check")
+                    _finalize_response(check.prompt_package, {"done": False})
+                    refine = run_next_step(provider="codex")
+                    assert refine.prompt_package is not None
+                    self.assertEqual(refine.prompt_package.step_id, "refine")
+                    _finalize_response(refine.prompt_package, {"draft": "vN"})
+
+                check_final = run_next_step(provider="codex")
+                assert check_final.prompt_package is not None
+                self.assertEqual(check_final.prompt_package.step_id, "check")
+                _finalize_response(check_final.prompt_package, {"done": False})
+
+                # Cap reached though condition still holds -> exit and proceed.
+                publish = run_next_step(provider="codex")
+                assert publish.prompt_package is not None
+                self.assertEqual(publish.prompt_package.step_id, "publish")
+                _finalize_response(publish.prompt_package, {"sent": True})
+
+                finished = run_next_step(provider="codex")
+
+            self.assertEqual(
+                finished.status, SkillExecutionStatus.WORKFLOW_FINISHED
+            )
 
 
 if __name__ == "__main__":
